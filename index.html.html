@@ -1,0 +1,601 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Satellite spectrum auction: toy model</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --page: #d6dbe6; --panel: #eef1f7; --ink: #10163a; --muted: #49517a; --rule: #10163a; --field: #ffffff; --band: #d9dfec;
+    /* The sky screen stays dark in both modes */
+    --sky: #0a0f2c; --sky-ink: #e6eaff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --page: #05071a; --panel: #0e1433; --ink: #e6eaff; --muted: #9aa3cc; --rule: #8f9bd6; --field: #060a22; --band: #1a2252; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 12px; background: var(--page); color: var(--ink);
+         font-family: "Courier New", ui-monospace, Menlo, Consolas, monospace; font-size: 14px; line-height: 1.35; }
+  .win { max-width: 880px; margin: 0 auto; border: 3px solid var(--rule); background: var(--panel); }
+  .bar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 16px;
+         padding: 7px 12px; border-bottom: 3px solid var(--rule); }
+  .bar h1 { font-size: 17px; margin: 0; }
+  .play { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+  .play p { margin: 0 0 0 4px; color: var(--muted); font-size: 13px; }
+  button { font: inherit; font-size: 13px; font-weight: bold; color: var(--ink); background: var(--field);
+           border: 2px solid var(--rule); padding: 1px 8px; box-shadow: 2px 2px 0 var(--rule); cursor: pointer; }
+  button:active { transform: translate(2px, 2px); box-shadow: none; }
+  button:disabled { opacity: 0.45; cursor: default; box-shadow: none; transform: none; }
+  :focus-visible { outline: 3px dashed #ff5a4f; outline-offset: 2px; }
+  .sky { display: block; width: 100%; height: auto; background: var(--sky); border-bottom: 3px solid var(--rule); }
+  .sky text { font-family: inherit; fill: var(--sky-ink); }
+  table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+  col.c-op { width: 18%; } col.c-tot { width: 13%; }
+  th, td { padding: 2px 8px; text-align: right; border-top: 2px solid var(--rule); }
+  thead th, thead td { border-top: 0; }
+  td, thead th { white-space: nowrap; }
+  th[scope=row] { text-align: left; font-weight: normal; }
+  .grp th { text-align: left; background: var(--band); border-top: 3px solid var(--rule); }
+  .ctl { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+  input[type=range] { accent-color: var(--ink); flex: 1 1 40px; min-width: 0; width: 100%; }
+  .ctl output { flex: none; min-width: 2ch; text-align: right; }
+  .util output { min-width: 4ch; }
+  input[type=number] { width: 56px; font: inherit; color: var(--ink); background: var(--field);
+                       border: 2px solid var(--rule); padding: 0 4px; }
+  .note { margin: 0; padding: 7px 12px; border-top: 3px solid var(--rule); color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<main class="win">
+  <header class="bar">
+    <h1>Satellite spectrum auction: toy model</h1>
+    <div class="play">
+      <button type="button" id="runBtn">Run</button>
+      <button type="button" id="backBtn" title="Step back one window" aria-label="Step back one window" disabled>Back</button>
+      <button type="button" id="stepBtn" title="Step forward one window" aria-label="Step forward one window">Step</button>
+      <button type="button" id="replayBtn" title="Replay from start" aria-label="Replay from start">Replay</button>
+      <p id="status">Window 0, paused</p>
+    </div>
+  </header>
+
+  <svg class="sky" viewBox="0 60 720 380" role="img" shape-rendering="crispEdges"
+       aria-label="Sky view. Three towns sit on the ground and satellites from three operators cross the sky at three altitudes. Lines show traffic between satellites and towns. A line is faint white when no rival is nearby, green when a rival is aligned at no cost, and yellow or red when the shared line of sight has a price. Each priced conflict carries a tag with its price, and satellites in a priced conflict are framed.">
+    <g fill="#e6eaff" opacity="0.5">
+      <rect x="120" y="104" width="2" height="2"/><rect x="330" y="72" width="2" height="2"/><rect x="610" y="70" width="2" height="2"/>
+      <rect x="655" y="112" width="2" height="2"/><rect x="24" y="128" width="2" height="2"/><rect x="520" y="130" width="2" height="2"/>
+      <rect x="250" y="118" width="2" height="2"/><rect x="455" y="205" width="2" height="2"/><rect x="88" y="210" width="2" height="2"/>
+    </g>
+    <g stroke="#3b4585" stroke-width="2" stroke-dasharray="2 8">
+      <line x1="0" y1="85" x2="720" y2="85"/><line x1="0" y1="165" x2="720" y2="165"/><line x1="0" y1="250" x2="720" y2="250"/>
+    </g>
+    <g font-size="11" fill-opacity="0.75">
+      <text x="8" y="77">Operator C</text><text x="8" y="157">Operator B</text><text x="8" y="242">Operator A</text>
+    </g>
+    <g id="links" fill="none" shape-rendering="geometricPrecision"></g>
+    <g id="satsG" font-size="11" font-weight="bold"></g>
+    <rect x="0" y="400" width="720" height="40" fill="#4a3a1e"/>
+    <rect x="0" y="398" width="720" height="3" fill="#a88a4a"/>
+    <g fill="#c9d1ff">
+      <rect x="154" y="388" width="10" height="12"/><rect x="165" y="384" width="10" height="16"/><rect x="176" y="388" width="10" height="12"/>
+      <rect x="333" y="388" width="10" height="12"/><rect x="344" y="382" width="10" height="18"/><rect x="355" y="378" width="10" height="22"/><rect x="366" y="382" width="10" height="18"/><rect x="377" y="388" width="10" height="12"/>
+      <rect x="539" y="388" width="10" height="12"/><rect x="550" y="384" width="10" height="16"/>
+    </g>
+    <g font-size="12" text-anchor="middle">
+      <text x="170" y="422">Town 1 (30%)</text><text x="360" y="422">Town 2 (50%)</text><text x="550" y="422">Town 3 (20%)</text>
+    </g>
+    <g id="tags" font-size="11" font-weight="bold"></g>
+  </svg>
+
+  <table>
+    <colgroup><col><col class="c-op"><col class="c-op"><col class="c-op"><col class="c-tot"></colgroup>
+    <thead>
+      <tr><td></td><th scope="col">Operator A</th><th scope="col">Operator B</th><th scope="col">Operator C</th><th scope="col">Total</th></tr>
+    </thead>
+    <tbody>
+      <tr class="grp"><th colspan="5" scope="rowgroup">Settings</th></tr>
+      <tr class="util"><th scope="row"><label for="u">Utilization</label></th>
+        <td colspan="4"><span class="ctl"><input id="u" type="range" min="0" max="100" value="85"> <output id="uval">85%</output></span></td></tr>
+      <tr><th scope="row">Satellites overhead (avg)</th><td><span class="ctl"><input id="sats0" type="range" min="1" max="12" value="12" aria-label="Operator A: average satellites overhead"> <output id="satsVal0">12</output></span></td><td><span class="ctl"><input id="sats1" type="range" min="1" max="12" value="3" aria-label="Operator B: average satellites overhead"> <output id="satsVal1">3</output></span></td><td><span class="ctl"><input id="sats2" type="range" min="1" max="12" value="1" aria-label="Operator C: average satellites overhead"> <output id="satsVal2">1</output></span></td><td></td></tr>
+      <tr><th scope="row">Cost per Gbps lost at 0%</th><td><input id="a0" type="number" value="2" min="0" step="1" aria-label="Operator A: cost per Gbps lost at 0%"></td><td><input id="a1" type="number" value="2" min="0" step="1" aria-label="Operator B: cost per Gbps lost at 0%"></td><td><input id="a2" type="number" value="2" min="0" step="1" aria-label="Operator C: cost per Gbps lost at 0%"></td><td></td></tr>
+      <tr><th scope="row">Cost per Gbps lost at 100%</th><td><input id="b0" type="number" value="40" min="0" step="1" aria-label="Operator A: cost per Gbps lost at 100%"></td><td><input id="b1" type="number" value="40" min="0" step="1" aria-label="Operator B: cost per Gbps lost at 100%"></td><td><input id="b2" type="number" value="40" min="0" step="1" aria-label="Operator C: cost per Gbps lost at 100%"></td><td></td></tr>
+    </tbody>
+    <tbody>
+      <tr class="grp"><th colspan="5" scope="rowgroup">This window</th></tr>
+      <tr><th scope="row">Loss</th><td id="loss0">$0.00</td><td id="loss1">$0.00</td><td id="loss2">$0.00</td><td id="lossT">$0.00</td></tr>
+      <tr><th scope="row">Payment</th><td id="pays0">$0.00</td><td id="pays1">$0.00</td><td id="pays2">$0.00</td><td id="paysT">$0.00</td></tr>
+      <tr><th scope="row">Loss under equal split</th><td id="eq0">$0.00</td><td id="eq1">$0.00</td><td id="eq2">$0.00</td><td id="eqT">$0.00</td></tr>
+    </tbody>
+    <tbody>
+      <tr class="grp"><th colspan="5" scope="rowgroup" id="cumHead">Cumulative over 0 windows</th></tr>
+      <tr><th scope="row">Loss</th><td id="cuml0">$0.00</td><td id="cuml1">$0.00</td><td id="cuml2">$0.00</td><td id="cumlT">$0.00</td></tr>
+      <tr><th scope="row">Payment</th><td id="cump0">$0.00</td><td id="cump1">$0.00</td><td id="cump2">$0.00</td><td id="cumpT">$0.00</td></tr>
+      <tr><th scope="row">Loss plus payment</th><td id="cumlp0">$0.00</td><td id="cumlp1">$0.00</td><td id="cumlp2">$0.00</td><td id="cumlpT">$0.00</td></tr>
+      <tr><th scope="row">Loss under equal split</th><td id="cumeq0">$0.00</td><td id="cumeq1">$0.00</td><td id="cumeq2">$0.00</td><td id="cumeqT">$0.00</td></tr>
+    </tbody>
+  </table>
+
+  <p class="note">Each satellite carries 2 Gbps. One line of sight carries 1 Gbps, shared by beams within 3 degrees of each other.</p>
+</main>
+<script>
+const Model = (() => {
+  'use strict';
+  // Fixed world: three towns on the ground, three operators at fixed altitudes.
+  const TOWNS = [{ x: 170, w: 0.3 }, { x: 360, w: 0.5 }, { x: 550, w: 0.2 }];
+  const OPS = [{ id: 'A', y: 250, speed: 6 }, { id: 'B', y: 165, speed: 4.5 }, { id: 'C', y: 85, speed: 3 }];
+  const GROUND_Y = 390, SKY_W = 720;
+  const SAT_CAP = 2;      // Gbps one satellite can carry in total
+  const BAND = 1;         // Gbps the band carries along one line of sight
+  const ALIGN = 3;        // degrees: beams from one town closer than this share the band
+  const K = 2000;         // steps used to approximate each straight loss line
+  const PREF = 1e-3;      // tiny preference for shorter links, so routing is tidy and stable
+  const DMAX = 800;
+  const ZERO_PRICE = 0.005;
+
+  function mulberry(seed) {
+    let a = seed >>> 0;
+    const next = () => {
+      a = (a + 0x6D2B79F5) | 0;
+      let t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    next.get = () => a;
+    next.set = v => { a = v; };
+    return next;
+  }
+  const angle = (t, x, y) => Math.atan2(x - TOWNS[t].x, GROUND_Y - y) * 180 / Math.PI;
+  const dist = (t, x, y) => Math.hypot(x - TOWNS[t].x, GROUND_Y - y);
+
+  // Groups of satellites that sit within ALIGN degrees of each other as seen from a town.
+  function windowsFor(sats) {
+    const out = [];
+    for (let t = 0; t < 3; t++) {
+      const arr = sats.map((s, i) => ({ i, a: angle(t, s.x, s.y) })).sort((p, q) => p.a - q.a);
+      let prevJ = -1;
+      for (let i = 0; i < arr.length; i++) {
+        let j = i;
+        while (j + 1 < arr.length && arr[j + 1].a - arr[i].a <= ALIGN) j++;
+        if (j > i && j > prevJ) {
+          const members = arr.slice(i, j + 1).map(o => o.i);
+          const cross = new Set(members.map(k => sats[k].op)).size > 1;
+          out.push({ t, members, cross });
+        }
+        prevJ = Math.max(prevJ, j);
+      }
+    }
+    return out;
+  }
+
+  // Maximise the value of traffic served, subject to satellite capacity and shared lines of sight.
+  // Simplex method with bounded variables; each (operator, town) total has a stepped, concave value.
+  function solve(sats, wins, caps, bump) {
+    const nS = sats.length, nX = nS * 3;
+    const groups = [], gOf = [[-1, -1, -1], [-1, -1, -1], [-1, -1, -1]];
+    for (let op = 0; op < 3; op++) for (let t = 0; t < 3; t++) {
+      const c = caps[op] && caps[op][t];
+      if (c && c.cap > 1e-9) { gOf[op][t] = groups.length; groups.push({ op, t, cap: c.cap, a: c.a, b: c.b, w: c.cap / K }); }
+    }
+    const nG = groups.length, nW = wins.length, m = nS + nW + nG, n = nX + nG + m, S0 = nX + nG;
+    const T = new Float64Array(m * n), beta = new Float64Array(m), r = new Float64Array(n);
+    const cX = new Float64Array(nX), basis = new Int32Array(m), rowOf = new Int32Array(n).fill(-1);
+    const atUpper = new Uint8Array(n), gbp = new Int32Array(nG), gseg = new Int32Array(nG);
+    for (let s = 0; s < nS; s++) {
+      for (let t = 0; t < 3; t++) { T[s * n + s * 3 + t] = 1; cX[s * 3 + t] = -PREF * dist(t, sats[s].x, sats[s].y) / DMAX; }
+      beta[s] = SAT_CAP;
+    }
+    wins.forEach((w, k) => {
+      const row = nS + k;
+      w.members.forEach(s => { T[row * n + s * 3 + w.t] = 1; });
+      beta[row] = (w.cap === undefined ? BAND : w.cap) + (bump && bump.k === k ? bump.h : 0);
+    });
+    groups.forEach((G, g) => {
+      const row = nS + nW + g;
+      T[row * n + nX + g] = 1;
+      for (let s = 0; s < nS; s++) if (sats[s].op === G.op) T[row * n + s * 3 + G.t] = -1;
+      beta[row] = 0;
+    });
+    for (let i = 0; i < m; i++) { T[i * n + S0 + i] = 1; basis[i] = S0 + i; rowOf[S0 + i] = i; }
+    const slope = (g, q) => groups[g].b - (groups[g].b - groups[g].a) * (q + 0.5) / K;
+    const tol = 1e-9, MAXIT = 60000;
+    let ok = true, iters = 0, degen = 0, bland = false;
+
+    while (true) {
+      if (++iters > MAXIT) { ok = false; break; }
+      // choose a variable whose movement raises the objective
+      let e = -1, sigma = 0, best = tol;
+      for (let j = 0; j < n; j++) {
+        if (rowOf[j] >= 0) continue;
+        let d, s;
+        if (j < nX) {
+          d = cX[j] + r[j];
+          if (!atUpper[j]) { if (d > tol) s = 1; else continue; } else { if (d < -tol) s = -1; else continue; }
+        } else if (j < S0) {
+          const g = j - nX, q = gbp[g];
+          if (q < K && (d = slope(g, q) + r[j]) > tol) s = 1;
+          else if (q > 0 && (d = slope(g, q - 1) + r[j]) < -tol) s = -1;
+          else continue;
+        } else { d = r[j]; if (d > tol) s = 1; else continue; }
+        if (bland) { e = j; sigma = s; break; }
+        const mag = Math.abs(d);
+        if (mag > best) { best = mag; e = j; sigma = s; }
+      }
+      if (e < 0) break;
+      const isX = e < nX, isG = !isX && e < S0, ge = e - nX;
+      let partial = 0, moved = 0, eq = isG ? gbp[ge] : 0, pivotRow = -1;
+
+      while (true) {
+        const de = isX ? cX[e] + r[e] : isG ? slope(ge, sigma > 0 ? eq : eq - 1) + r[e] : r[e];
+        let th = Infinity, row = -1;
+        for (let i = 0; i < m; i++) {
+          const al = sigma * T[i * n + e];
+          let t;
+          if (al > 1e-11) {
+            const bv = basis[i];
+            const lo = (bv >= nX && bv < S0) ? gseg[bv - nX] * groups[bv - nX].w : 0;
+            t = (beta[i] - lo) / al;
+          } else if (al < -1e-11) {
+            const bv = basis[i];
+            let up;
+            if (bv < nX) up = BAND; else if (bv < S0) up = (gseg[bv - nX] + 1) * groups[bv - nX].w; else continue;
+            t = (up - beta[i]) / (-al);
+          } else continue;
+          if (t < 0) t = 0;
+          if (t < th - 1e-13 || (t < th + 1e-13 && row >= 0 && basis[i] < basis[row])) { th = t; row = i; }
+        }
+        const thSelf = isX ? BAND - partial : isG ? groups[ge].w - partial : Infinity;
+        if (thSelf <= th) {
+          if (thSelf === Infinity) { ok = false; break; }
+          for (let i = 0; i < m; i++) beta[i] -= sigma * T[i * n + e] * thSelf;
+          moved += thSelf;
+          if (isX) { atUpper[e] = sigma > 0 ? 1 : 0; break; }
+          eq += sigma; gbp[ge] = eq; partial = 0;
+          if (sigma > 0 ? (eq < K && slope(ge, eq) + r[e] > tol) : (eq > 0 && slope(ge, eq - 1) + r[e] < -tol)) continue;
+          break;
+        }
+        for (let i = 0; i < m; i++) beta[i] -= sigma * T[i * n + e] * th;
+        partial += th; moved += th;
+        const L = basis[row], al = sigma * T[row * n + e];
+        if (L >= nX && L < S0) {
+          const g = L - nX, up = al < 0;
+          if (up ? gseg[g] + 1 < K : gseg[g] > 0) {
+            const dc = slope(g, gseg[g] + (up ? 1 : -1)) - slope(g, gseg[g]);
+            if (sigma * (de - dc * T[row * n + e]) > tol) {
+              // the basic total moves into its next step: update prices and keep going
+              for (let j = 0; j < n; j++) { const v = T[row * n + j]; if (v !== 0) r[j] -= dc * v; }
+              gseg[g] += up ? 1 : -1;
+              beta[row] = (up ? gseg[g] : gseg[g] + 1) * groups[g].w;
+              continue;
+            }
+          }
+          gbp[g] = up ? gseg[g] + 1 : gseg[g];
+        } else if (L < nX) atUpper[L] = al < 0 ? 1 : 0;
+        pivotRow = row;
+        break;
+      }
+      if (!ok) break;
+      if (pivotRow >= 0) {
+        let val, ce = 0;
+        if (isX) { val = sigma > 0 ? partial : BAND - partial; ce = cX[e]; }
+        else if (isG) { gseg[ge] = sigma > 0 ? eq : eq - 1; val = eq * groups[ge].w + sigma * partial; ce = slope(ge, gseg[ge]); }
+        else val = partial;
+        const dE = ce + r[e], pr = pivotRow * n, p = T[pr + e];
+        for (let j = 0; j < n; j++) T[pr + j] /= p;
+        for (let i = 0; i < m; i++) {
+          if (i === pivotRow) continue;
+          const f = T[i * n + e];
+          if (f !== 0) { const ir = i * n; for (let j = 0; j < n; j++) { const v = T[pr + j]; if (v !== 0) T[ir + j] -= f * v; } }
+        }
+        for (let j = 0; j < n; j++) { const v = T[pr + j]; if (v !== 0) r[j] -= dE * v; }
+        rowOf[basis[pivotRow]] = -1; basis[pivotRow] = e; rowOf[e] = pivotRow; beta[pivotRow] = val;
+        if (isX) atUpper[e] = 0;
+      }
+      if (moved < 1e-12) { if (++degen > 40) bland = true; } else { degen = 0; bland = false; }
+    }
+
+    const x = new Float64Array(nX);
+    for (let j = 0; j < nX; j++) x[j] = rowOf[j] >= 0 ? Math.min(BAND, Math.max(0, beta[rowOf[j]])) : (atUpper[j] ? BAND : 0);
+    const served = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    for (let s = 0; s < nS; s++) for (let t = 0; t < 3; t++) served[sats[s].op][t] += x[s * 3 + t];
+    // objective actually achieved (stepped value of traffic served, less the tiny routing preference)
+    let obj = 0;
+    for (let j = 0; j < nX; j++) obj += cX[j] * x[j];
+    const yv = [];
+    groups.forEach((G, g) => {
+      const y = Math.min(served[G.op][G.t], G.cap), q = Math.min(K - 1, Math.floor(y / G.w + 1e-12));
+      obj += G.w * (G.b * q - (G.b - G.a) * q * q / (2 * K)) + slope(g, q) * (y - q * G.w);
+      yv.push(rowOf[nX + g] >= 0 ? beta[rowOf[nX + g]] : gbp[g] * G.w);
+    });
+    const lam = new Float64Array(m);
+    for (let i = 0; i < m; i++) lam[i] = -r[S0 + i];
+    return { ok, iters, x, served, obj, lam, yv, groups, gOf, cX, nS };
+  }
+
+  const lossOf = (U, s, a, b) => { if (U < 1e-9) return 0; const f = Math.max(0, 1 - s / U); return U * (a * f + (b - a) * f * f / 2); };
+
+  // One clearing: unrestricted traffic for each operator alone, the joint allocation,
+  // the marginal price on each contested line of sight, and what each operator pays.
+  function clear(xsByOp, P) {
+    const sats = [];
+    xsByOp.forEach((xs, op) => xs.forEach(x => sats.push({ op, x, y: OPS[op].y })));
+    const a = P.a.map(v => Math.max(+v || 0, 0.01)), b = P.b.map((v, i) => Math.max(+v || 0, a[i]));
+    const D = [0, 1, 2].map(i => TOWNS.map(Tn => P.u * P.avg[i] * SAT_CAP * Tn.w));
+    const U = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    let ok = true;
+    for (let i = 0; i < 3; i++) {
+      const mine = sats.filter(s => s.op === i);
+      if (!mine.length) continue;
+      const caps = [null, null, null];
+      caps[i] = D[i].map(d => ({ cap: d, a: a[i], b: b[i] }));
+      const sol = solve(mine, windowsFor(mine), caps);
+      ok = ok && sol.ok;
+      U[i] = sol.served[i].map((v, t) => Math.min(v, D[i][t]));
+    }
+    const capsU = U.map((row, i) => row.map(u => ({ cap: u, a: a[i], b: b[i] })));
+    const wins = windowsFor(sats);
+    const J = solve(sats, wins, capsU);
+    ok = ok && J.ok;
+    const lossBy = sv => [0, 1, 2].map(i => [0, 1, 2].reduce((acc, t) => acc + lossOf(U[i][t], sv[i][t], a[i], b[i]), 0));
+    const loss = lossBy(J.served), total = loss[0] + loss[1] + loss[2];
+    wins.forEach((w, k) => {
+      w.sum = w.members.reduce((acc, s) => acc + J.x[s * 3 + w.t], 0);
+      w.price = 0;
+      // The solver's own multiplier is an upper bound on the price, so only positive ones need the exact check.
+      if (w.cross && total > 1e-7 && w.sum > BAND - 1e-7 && J.lam[J.nS + k] > ZERO_PRICE) {
+        const h = 1e-3, Jh = solve(sats, wins, capsU, { k, h });
+        ok = ok && Jh.ok;
+        w.price = Math.max(0, (Jh.obj - J.obj) / h);
+      }
+    });
+    const pays = [0, 0, 0];
+    if (total > 1e-7) {
+      for (let i = 0; i < 3; i++) {
+        if (!sats.some(s => s.op === i)) continue;
+        const rest = sats.filter(s => s.op !== i);
+        const caps = capsU.map((row, j) => (j === i ? null : row));
+        const Wo = solve(rest, windowsFor(rest), caps);
+        ok = ok && Wo.ok;
+        const lo = lossBy(Wo.served);
+        let withI = 0, without = 0;
+        for (let j = 0; j < 3; j++) if (j !== i) { withI += loss[j]; without += lo[j]; }
+        pays[i] = Math.max(0, withI - without);
+      }
+    }
+    // Loss if every alignment between operators were settled by an equal split of the band:
+    // each operator gets an equal share of the shared line of sight and routes around it alone.
+    const lossEqual = [0, 0, 0];
+    for (let i = 0; i < 3; i++) {
+      const idx = [];
+      sats.forEach((s, k) => { if (s.op === i) idx.push(k); });
+      if (!idx.length) continue;
+      const local = new Map(idx.map((k, j) => [k, j]));
+      const wi = [];
+      wins.forEach(w => {
+        const mem = w.members.filter(k => local.has(k)).map(k => local.get(k));
+        if (!mem.length || (!w.cross && mem.length < 2)) return;
+        wi.push({ t: w.t, members: mem, cap: BAND / new Set(w.members.map(k => sats[k].op)).size });
+      });
+      const caps = [null, null, null];
+      caps[i] = capsU[i];
+      const E = solve(idx.map(k => sats[k]), wi, caps);
+      ok = ok && E.ok;
+      lossEqual[i] = [0, 1, 2].reduce((acc, t) => acc + lossOf(U[i][t], E.served[i][t], a[i], b[i]), 0);
+    }
+    sats.forEach((s, k) => { s.flow = [J.x[k * 3], J.x[k * 3 + 1], J.x[k * 3 + 2]]; });
+    const am = (a[0] + a[1] + a[2]) / 3, bm = (b[0] + b[1] + b[2]) / 3;
+    const res = { ok, sats, wins, U, D, served: J.served, loss, pays, lossEqual, total, threshold: am + 0.1 * (bm - am), joint: J };
+    res.problems = verify(res);
+    return res;
+  }
+
+  // Self-checks run on every clearing.
+  function verify(R) {
+    const bad = [], eps = 1e-6;
+    if (!R.ok) bad.push('solver did not finish');
+    R.sats.forEach(s => {
+      if (s.flow[0] + s.flow[1] + s.flow[2] > SAT_CAP + eps) bad.push('satellite over capacity');
+      s.flow.forEach(f => { if (f > BAND + eps || f < -eps) bad.push('link outside its limits'); });
+    });
+    R.wins.forEach(w => { if (w.sum > BAND + eps) bad.push('shared line of sight over capacity'); if (w.price < 0) bad.push('negative price'); });
+    for (let i = 0; i < 3; i++) for (let t = 0; t < 3; t++) if (R.served[i][t] > R.U[i][t] + 1e-5) bad.push('served more than unrestricted traffic');
+    if (R.total < 1e-7 && R.wins.some(w => w.price > ZERO_PRICE)) bad.push('price without any loss');
+    if (R.pays.some(p => p < 0)) bad.push('negative payment');
+    return bad;
+  }
+
+  // Satellite motion: regular spacing with jitter, always at least one overhead per operator.
+  function createSim(seed) {
+    const sim = { window: 0, xs: [[], [], []], gaps: [0, 0, 0], rands: [] };
+    const drawGap = (i, avg) => Math.min((SKY_W / avg) * (0.7 + 0.6 * sim.rands[i]()), SKY_W * 0.98);
+    sim.seedOp = (i, avg) => {
+      const xs = []; let x = SKY_W - sim.rands[i]() * drawGap(i, avg), g;
+      for (;;) { xs.push(x); g = drawGap(i, avg); if (x - g < 0) break; x -= g; }
+      sim.xs[i] = xs; sim.gaps[i] = g;
+    };
+    sim.reset = avg => { sim.window = 0; for (let i = 0; i < 3; i++) { sim.rands[i] = mulberry(seed + i * 977); sim.seedOp(i, avg[i]); } };
+    sim.step = avg => {
+      sim.window++;
+      for (let i = 0; i < 3; i++) {
+        const xs = sim.xs[i].map(x => x + OPS[i].speed).filter(x => x <= SKY_W);
+        let left = xs.length ? Math.min(...xs) : Infinity;
+        if (left === Infinity) { xs.push(0); left = 0; }
+        while (left >= sim.gaps[i]) { left -= sim.gaps[i]; xs.push(left); sim.gaps[i] = drawGap(i, avg[i]); }
+        sim.xs[i] = xs;
+      }
+    };
+    // Save and restore the whole sky, so a window can be stepped back to exactly.
+    sim.snapshot = () => ({ window: sim.window, xs: sim.xs.map(x => x.slice()), gaps: sim.gaps.slice(), r: sim.rands.map(f => f.get()) });
+    sim.restore = s => {
+      sim.window = s.window; sim.xs = s.xs.map(x => x.slice()); sim.gaps = s.gaps.slice();
+      s.r.forEach((v, i) => sim.rands[i].set(v));
+    };
+    return sim;
+  }
+
+  return { TOWNS, OPS, GROUND_Y, SKY_W, SAT_CAP, BAND, ALIGN, K, ZERO_PRICE, windowsFor, solve, clear, verify, createSim, angle, lossOf };
+})();
+</script>
+<script>
+(() => {
+  'use strict';
+  const $ = id => document.getElementById(id);
+  const sim = Model.createSim(20261127);
+  const COL = { white: '#f4f6ff', green: '#39d353', yellow: '#ffd23f', red: '#ff5a4f' };
+  const GY = Model.GROUND_Y;
+  let running = false, timer = null;
+
+  const params = () => ({
+    u: +$('u').value / 100,
+    avg: [0, 1, 2].map(i => +$('sats' + i).value),
+    a: [0, 1, 2].map(i => +$('a' + i).value),
+    b: [0, 1, 2].map(i => +$('b' + i).value),
+  });
+  const money = v => '$' + (Math.round(v * 100) / 100).toFixed(2);
+  const tone = (price, T) => (price <= Model.ZERO_PRICE ? 'green' : price <= T ? 'yellow' : 'red');
+  // one table row: a figure per operator and their total
+  const setRow = (pre, vals) => {
+    for (let i = 0; i < 3; i++) $(pre + i).textContent = money(vals[i]);
+    $(pre + 'T').textContent = money(vals[0] + vals[1] + vals[2]);
+  };
+
+  function draw() {
+    const R = Model.clear(sim.xs, params());
+    // highest conflict price on each satellite-to-town link, for conflicts between different operators
+    const linkPrice = new Map();
+    const conflicts = R.wins.filter(w => w.cross);
+    conflicts.forEach(w => w.members.forEach(s => {
+      const k = s * 3 + w.t, p = linkPrice.get(k);
+      linkPrice.set(k, p === undefined ? w.price : Math.max(p, w.price));
+    }));
+    const layer = { white: [], green: [], yellow: [], red: [] };
+    const satPrice = R.sats.map(() => -1);
+    R.sats.forEach((s, si) => {
+      for (let t = 0; t < 3; t++) {
+        const f = s.flow[t], pr = linkPrice.get(si * 3 + t), aligned = pr !== undefined;
+        if (aligned) satPrice[si] = Math.max(satPrice[si], pr);
+        // a link carrying nothing is drawn only when it sits in a priced conflict
+        if (f <= 1e-4 && !(aligned && pr > Model.ZERO_PRICE)) continue;
+        const c = aligned ? tone(pr, R.threshold) : 'white';
+        const style = f > 1e-4 ? `stroke-width="${(1 + 2 * f).toFixed(2)}"` : 'stroke-width="1.5" stroke-dasharray="6 5"';
+        layer[c].push(`<line x1="${Model.TOWNS[t].x}" y1="${GY}" x2="${s.x.toFixed(1)}" y2="${s.y}" stroke="${COL[c]}" ${style}${c === 'white' ? ' stroke-opacity="0.4"' : ''}/>`);
+      }
+    });
+    $('links').innerHTML = layer.white.join('') + layer.green.join('') + layer.yellow.join('') + layer.red.join('');
+
+    // a price tag on each conflict priced above zero, placed beside the aligned satellites
+    // where it does not cover a satellite or another tag
+    const boxes = R.sats.map(s => [s.x - 22, s.y - 12, s.x + 22, s.y + 12]);
+    const hits = (x, y, w, h) => boxes.reduce((n, b) => n + (x < b[2] && x + w > b[0] && y < b[3] && y + h > b[1] ? 1 : 0), 0);
+    const tags = [];
+    conflicts.filter(w => w.price > Model.ZERO_PRICE).forEach(w => {
+      const c = COL[tone(w.price, R.threshold)], label = money(w.price) + '/Gbps';
+      const wd = label.length * 6.7 + 10, ht = 17;
+      let mx = 0, my = 0;
+      w.members.forEach(k => { mx += R.sats[k].x; my += R.sats[k].y; });
+      mx /= w.members.length; my /= w.members.length;
+      const spots = [[mx + 16, my - 9], [mx - 16 - wd, my - 9], [mx - wd / 2, my - 34], [mx - wd / 2, my + 16],
+                     [mx + 16, my - 32], [mx - 16 - wd, my - 32], [mx + 16, my + 14], [mx - 16 - wd, my + 14],
+                     [mx - wd / 2, my - 54], [mx - wd / 2, my + 36]];
+      let best = null, bestHits = Infinity;
+      for (const [px, py] of spots) {
+        const x0 = Math.min(718 - wd, Math.max(2, px)), y0 = Math.min(372, Math.max(64, py));
+        const n = hits(x0, y0, wd, ht);
+        if (n < bestHits) { bestHits = n; best = [x0, y0]; if (n === 0) break; }
+      }
+      boxes.push([best[0] - 2, best[1] - 2, best[0] + wd + 2, best[1] + ht + 2]);
+      tags.push(`<rect x="${best[0].toFixed(1)}" y="${best[1].toFixed(1)}" width="${wd.toFixed(1)}" height="${ht}" fill="#0a0f2c" stroke="${c}" stroke-width="2"/>` +
+        `<text x="${(best[0] + wd / 2).toFixed(1)}" y="${(best[1] + 12.5).toFixed(1)}" text-anchor="middle" style="fill:${c}">${label}</text>`);
+    });
+    $('tags').innerHTML = tags.join('');
+
+    // satellites take the colour of their highest-priced alignment; a frame marks a priced one without relying on colour
+    $('satsG').innerHTML = R.sats.map((s, si) => {
+      const p = satPrice[si], c = p < 0 ? COL.white : COL[tone(p, R.threshold)];
+      const frame = p > Model.ZERO_PRICE ? `<rect x="-21" y="-11" width="42" height="22" fill="none" stroke="${c}" stroke-width="2"/>` : '';
+      return `<g transform="translate(${s.x.toFixed(1)},${s.y})" fill="${c}">${frame}<rect x="-17" y="-3" width="9" height="6"/><rect x="8" y="-3" width="9" height="6"/>` +
+        `<rect x="-7" y="-7" width="14" height="14"/><text x="0" y="4" text-anchor="middle" style="fill:#0a0f2c">${Model.OPS[s.op].id}</text></g>`;
+    }).join('');
+
+    setRow('loss', R.loss); setRow('pays', R.pays); setRow('eq', R.lossEqual);
+    $('status').textContent = `Window ${sim.window}, ${running ? 'running' : 'paused'}` +
+      (R.problems.length ? ` (check failed: ${R.problems[0]})` : '');
+    return R;
+  }
+
+  // Running totals, added once each time the window advances (redraws from setting changes do not count).
+  const cum = { loss: [0, 0, 0], pay: [0, 0, 0], eq: [0, 0, 0] };
+  function showCum() {
+    setRow('cuml', cum.loss); setRow('cump', cum.pay);
+    setRow('cumlp', cum.loss.map((v, i) => v + cum.pay[i])); setRow('cumeq', cum.eq);
+    $('cumHead').textContent = `Cumulative over ${sim.window} ${sim.window === 1 ? 'window' : 'windows'}`;
+  }
+  // States before each step, so the Back button can return to them (most recent last).
+  const history = [];
+  const showBack = () => { $('backBtn').disabled = history.length === 0; };
+  const ids = ['u', 'sats0', 'sats1', 'sats2', 'a0', 'a1', 'a2', 'b0', 'b1', 'b2'];
+  const readSettings = () => ids.map(id => $(id).value);
+  const writeSettings = vals => {
+    ids.forEach((id, k) => { $(id).value = vals[k]; });
+    $('uval').textContent = $('u').value + '%';
+    for (let i = 0; i < 3; i++) $('satsVal' + i).textContent = $('sats' + i).value;
+  };
+  function advance() {
+    history.push({ sim: sim.snapshot(), set: readSettings(), loss: cum.loss.slice(), pay: cum.pay.slice(), eq: cum.eq.slice() });
+    if (history.length > 500) history.shift();
+    showBack();
+    sim.step(params().avg);
+    const R = draw();
+    for (let i = 0; i < 3; i++) { cum.loss[i] += R.loss[i]; cum.pay[i] += R.pays[i]; cum.eq[i] += R.lossEqual[i]; }
+    showCum();
+  }
+
+  function stop() { running = false; clearTimeout(timer); $('runBtn').textContent = 'Run'; }
+  function tick() {
+    advance();
+    if (running) timer = setTimeout(tick, 550);
+  }
+  $('runBtn').addEventListener('click', () => {
+    if (running) { stop(); draw(); return; }
+    running = true; $('runBtn').textContent = 'Pause'; tick();
+  });
+  $('stepBtn').addEventListener('click', () => { stop(); advance(); });
+  $('backBtn').addEventListener('click', () => {
+    stop();
+    const h = history.pop();
+    if (!h) return;
+    // return the sky, the settings and the running totals to how that window was last shown
+    sim.restore(h.sim); writeSettings(h.set);
+    cum.loss = h.loss; cum.pay = h.pay; cum.eq = h.eq;
+    showBack(); showCum(); draw();
+  });
+  $('replayBtn').addEventListener('click', () => {
+    stop(); sim.reset(params().avg);
+    cum.loss.fill(0); cum.pay.fill(0); cum.eq.fill(0); history.length = 0; showBack(); showCum(); draw();
+  });
+  $('u').addEventListener('input', () => { $('uval').textContent = $('u').value + '%'; draw(); });
+  for (let i = 0; i < 3; i++) {
+    $('sats' + i).addEventListener('input', () => {
+      $('satsVal' + i).textContent = $('sats' + i).value;
+      sim.seedOp(i, +$('sats' + i).value); draw();
+    });
+    // the cost at 100% can never be below the cost at 0%
+    const tidy = () => {
+      const a = $('a' + i), b = $('b' + i);
+      if (!(+a.value >= 0)) a.value = 0;
+      if (!(+b.value >= 0)) b.value = 0;
+      if (+b.value < +a.value) b.value = a.value;
+      draw();
+    };
+    $('a' + i).addEventListener('input', draw);
+    $('b' + i).addEventListener('input', draw);
+    $('a' + i).addEventListener('change', tidy);
+    $('b' + i).addEventListener('change', tidy);
+  }
+  sim.reset(params().avg);
+  showBack();
+  showCum();
+  draw();
+})();
+</script>
+</body>
+</html>
